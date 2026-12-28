@@ -49,21 +49,25 @@ def send(title, message):
     print(f"Sent: {title}")
 
 
+def cardinal(degrees):
+    """Compass point the wind is coming from."""
+    points = "N NNE NE ENE E ESE SE SSE S SSW SW WSW W WNW NW NNW".split()
+    return points[int(degrees / 22.5 + 0.5) % 16]
+
+
 def outlook(forecast):
-    """Windy hours inside the alert window, today and tomorrow."""
-    hourly, daily = forecast["hourly"], forecast["daily"]
+    """Average wind for each hour in the alert window, today and tomorrow."""
+    times = forecast["hourly"]["time"]
+    speeds = forecast["hourly"]["wind_speed_10m"]
+    daily = forecast["daily"]
     lines = []
     for sunrise, sunset in zip(daily["sunrise"], daily["sunset"]):
-        start = max(sunrise, time.time())
         end = sunset - HOURS_BEFORE_SUNSET * 3600
-        windy = [
-            (t, s) for t, s in zip(hourly["time"], hourly["wind_speed_10m"])
-            if start <= t <= end and s is not None and s > THRESHOLD_KN
-        ]
-        if windy:
-            hours = ", ".join(local(t, "%-I %p") for t, _ in windy)
-            peak = max(s for _, s in windy)
-            lines.append(f"{local(sunrise, '%a')}: {hours} (up to {peak:.0f} kn)")
+        lines.append(local(sunrise, "%A"))
+        for t, first, last in zip(times, speeds, speeds[1:]):
+            if t + 3600 > sunrise and t < end and None not in (first, last):
+                # An hour's average is the mean of its start and end values.
+                lines.append(f"{local(t, '%-I %p')}: {(first + last) / 2:.0f} kn")
     return "\n".join(lines)
 
 
@@ -87,7 +91,7 @@ def main():
 
     # Forecast heads-up: once, in the first 3 hours after sunrise.
     if test or (now <= sunrise + 3 * 3600 and not alerted("Wind forecast", 4)):
-        send("Wind forecast", outlook(forecast) or "No wind above the threshold forecast.")
+        send("Wind forecast", outlook(forecast))
 
     # Live alert.
     if test or (average > THRESHOLD_KN and not alerted("Wind alert", QUIET_HOURS)):
@@ -95,7 +99,7 @@ def main():
         direction = data["wind_direction_10m"][-1]
         send("Wind alert",
              f"Wind averaging {average:.1f} kn over the past hour. "
-             f"Gusts {gust} kn, from {direction}°.")
+             f"Gusts {gust} kn, from the {cardinal(direction)}.")
 
 
 if __name__ == "__main__":

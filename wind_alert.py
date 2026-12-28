@@ -63,11 +63,13 @@ def outlook(forecast):
     lines = []
     for sunrise, sunset in zip(daily["sunrise"], daily["sunset"]):
         end = sunset - HOURS_BEFORE_SUNSET * 3600
-        lines.append(local(sunrise, "%A"))
+        hours = []
         for t, first, last in zip(times, speeds, speeds[1:]):
-            if t + 3600 > sunrise and t < end and None not in (first, last):
+            if t + 3600 > max(sunrise, time.time()) and t < end and None not in (first, last):
                 # An hour's average is the mean of its start and end values.
-                lines.append(f"{local(t, '%-I %p')}: {(first + last) / 2:.0f} kn")
+                hours.append(f"{local(t, '%-I %p')}: {(first + last) / 2:.0f} kn")
+        if hours:
+            lines += [local(sunrise, "%A"), *hours]
     return "\n".join(lines)
 
 

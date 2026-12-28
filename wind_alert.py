@@ -11,7 +11,7 @@ THRESHOLD_KN = 9.0
 HOURS_BEFORE_SUNSET = 2          # no alerts this close to sunset or later
 QUIET_HOURS = 3                  # at most one alert per this many hours
 # Opens when you tap the alert. Replace with the share link for your own spot.
-SPOT_URL = "https://windy.app"
+SPOT_URL = "https://windy.app/poi/47.025048656341106/-92.14760273201892"
 TOPIC = os.environ["NTFY_TOPIC"]
 
 URL = (

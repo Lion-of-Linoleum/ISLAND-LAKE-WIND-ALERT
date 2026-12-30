@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 LAT, LON = 47.02492, -92.15331   # 47°01'29.7"N 92°09'11.9"W
 THRESHOLD_KN = 9.0
 HOURS_BEFORE_SUNSET = 2          # no alerts this close to sunset or later
-QUIET_HOURS = 3                  # at most one alert per this many hours
+CHANGE_GAP_MINUTES = 30         # minimum time between change alerts
 # Opens when you tap the alert. Replace with the share link for your own spot.
 SPOT_URL = "https://windy.app/poi/47.025048656341106/-92.14760273201892"
 TOPIC = os.environ["NTFY_TOPIC"]
@@ -122,6 +122,25 @@ def outlook(forecast):
     return "\n".join(lines)
 
 
+def last_report():
+    """(time, rating, direction) from the newest message with a "Now" line."""
+    lines = get(f"https://ntfy.sh/{TOPIC}/json?poll=1&since=12h").splitlines()
+    for message in reversed([json.loads(line) for line in lines if line]):
+        first = message.get("message", "").split("\n")[0]
+        if message.get("title") and first.startswith("Now "):
+            return message["time"], first[4:].split(":")[0], first.split()[-1]
+    return None
+
+
+def meaningful_change(last, level, heading):
+    """A new rating, or a wind shift of 45 degrees or more."""
+    if not last or time.time() - last[0] < CHANGE_GAP_MINUTES * 60:
+        return False
+    points = "N NNE NE ENE E ESE SE SSE S SSW SW WSW W WNW NW NNW".split()
+    turn = abs(points.index(heading) - points.index(last[2]))
+    return level != last[1] or min(turn, 16 - turn) >= 2
+
+
 def main():
     forecast = json.loads(get(URL))
     data = forecast["minutely_15"]
@@ -133,34 +152,26 @@ def main():
     print(f"1-hour average: {average:.1f} kn")
 
     test = os.environ.get("TEST") == "true"
-    now = time.time()
+    asked = asked_for_wind()
     sunrise = forecast["daily"]["sunrise"][0]
     cutoff = forecast["daily"]["sunset"][0] - HOURS_BEFORE_SUNSET * 3600
-    asked = asked_for_wind()
-    in_window = sunrise <= now <= cutoff
-    if not (test or asked or in_window):
-        print("Outside alert hours")
-        return
+    in_window = sunrise <= time.time() <= cutoff
 
-    # Forecast: every hour in the window, and on a test run.
+    gust = max(g for g in data["wind_gusts_10m"][-4:] if g is not None)
+    level = rating(average, gust)
+    heading = cardinal(data["wind_direction_10m"][-1])
+    now_line = f"Now {level}: {average:.0f} G{gust:.0f} kn from {heading}"
+    changed = in_window and meaningful_change(last_report(), level, heading)
+
+    if asked:
+        send("Wind now", now_line)
     if test or (in_window and not sent_this_hour("forecast")):
-        send("Forecast (requested)" if test else forecast_title(), outlook(forecast))
-
-    # Live alert.
-    alert = (in_window and average > THRESHOLD_KN
-             and not alerted("Wind alert", QUIET_HOURS))
-    update = in_window and not sent_this_hour("Wind update")
-    if test or asked or alert or update:
-        gust = data["wind_gusts_10m"][-1]
-        direction = data["wind_direction_10m"][-1]
-        message = (f"Wind averaging {average:.1f} kn over the past hour. "
-             f"Gusts {gust} kn, from the {cardinal(direction)}.")
-        if test or asked:
-            send("Wind now", message)
-        if alert:
-            send("Wind alert", message)
-        if update:
-            send("Wind update", message)
+        title = "Forecast (requested)" if test else forecast_title()
+        if changed and not test:
+            title = f"Wind change: {title.lower()}"
+        send(title, f"{now_line}\n\n{outlook(forecast)}")
+    elif changed:
+        send("Wind change", now_line)
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ URL = (
     f"?latitude={LAT}&longitude={LON}"
     "&minutely_15=wind_speed_10m,wind_gusts_10m,wind_direction_10m"
     "&past_minutely_15=4&forecast_minutely_15=0&wind_speed_unit=kn"
-    "&hourly=wind_speed_10m&daily=sunrise,sunset&forecast_days=2"
+    "&hourly=wind_speed_10m,wind_gusts_10m&daily=sunrise,sunset&forecast_days=2"
     "&timezone=America%2FChicago&timeformat=unixtime"
 )
 
@@ -87,19 +87,36 @@ def cardinal(degrees):
     return points[int(degrees / 22.5 + 0.5) % 16]
 
 
+def rating(average, gust):
+    """Go/no-go from the gust ratio (gust divided by average)."""
+    if average <= THRESHOLD_KN:
+        return "⚪ LIGHT"
+    ratio = gust / average
+    if ratio <= 1.3:
+        return "🟢 GO"
+    if ratio <= 1.5:
+        return "🟡 CAUTION"
+    if ratio <= 2.0:
+        return "🟠 HIGH RISK"
+    return "🔴 NO-GO"
+
+
 def outlook(forecast):
     """Average wind for each hour in the alert window, today and tomorrow."""
     times = forecast["hourly"]["time"]
     speeds = forecast["hourly"]["wind_speed_10m"]
+    gusts = forecast["hourly"]["wind_gusts_10m"]
     daily = forecast["daily"]
     lines = []
     for sunrise, sunset in zip(daily["sunrise"], daily["sunset"]):
         end = sunset - HOURS_BEFORE_SUNSET * 3600
         hours = []
-        for t, first, last in zip(times, speeds, speeds[1:]):
-            if t + 3600 > max(sunrise, time.time()) and t < end and None not in (first, last):
+        for t, first, last, gust in zip(times, speeds, speeds[1:], gusts[1:]):
+            if t + 3600 > max(sunrise, time.time()) and t < end and None not in (first, last, gust):
                 # An hour's average is the mean of its start and end values.
-                hours.append(f"{local(t, '%I %p').lstrip('0')}: {(first + last) / 2:.0f} kn")
+                average = (first + last) / 2
+                hours.append(f"{rating(average, gust)} {local(t, '%I %p').lstrip('0')}: "
+                             f"{average:.0f} G{gust:.0f} kn")
         if hours:
             lines += [local(sunrise, "%A"), *hours]
     return "\n".join(lines)

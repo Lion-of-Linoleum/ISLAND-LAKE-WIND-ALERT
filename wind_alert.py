@@ -39,6 +39,26 @@ def alerted(title, hours):
     return any(json.loads(line).get("title") == title for line in lines if line)
 
 
+def asked_for_wind():
+    """True if someone typed "wind" in the topic and has not had a reply."""
+    lines = get(f"https://ntfy.sh/{TOPIC}/json?poll=1&since=12h").splitlines()
+    asked = replied = 0
+    for message in (json.loads(line) for line in lines if line):
+        if message.get("title") == "Wind now":
+            replied = max(replied, message["time"])
+        elif not message.get("title"):
+            if message.get("message", "").strip().lower() == "wind":
+                asked = max(asked, message["time"])
+    return asked > replied
+
+
+def sent_this_hour(title):
+    """True if this title already went out since the top of the hour."""
+    top = int(time.time() // 3600 * 3600)
+    lines = get(f"https://ntfy.sh/{TOPIC}/json?poll=1&since={top}").splitlines()
+    return any(json.loads(line).get("title") == title for line in lines if line)
+
+
 def send(title, message):
     request = urllib.request.Request(
         f"https://ntfy.sh/{TOPIC}",
@@ -67,7 +87,7 @@ def outlook(forecast):
         for t, first, last in zip(times, speeds, speeds[1:]):
             if t + 3600 > max(sunrise, time.time()) and t < end and None not in (first, last):
                 # An hour's average is the mean of its start and end values.
-                hours.append(f"{local(t, '%-I %p')}: {(first + last) / 2:.0f} kn")
+                hours.append(f"{local(t, '%I %p').lstrip('0')}: {(first + last) / 2:.0f} kn")
         if hours:
             lines += [local(sunrise, "%A"), *hours]
     return "\n".join(lines)
@@ -87,22 +107,41 @@ def main():
     now = time.time()
     sunrise = forecast["daily"]["sunrise"][0]
     cutoff = forecast["daily"]["sunset"][0] - HOURS_BEFORE_SUNSET * 3600
-    if not test and not sunrise <= now <= cutoff:
+    asked = asked_for_wind()
+    in_window = sunrise <= now <= cutoff
+    if not (test or asked or in_window):
         print("Outside alert hours")
         return
 
     # Forecast heads-up: once, in the first 3 hours after sunrise.
-    if test or (now <= sunrise + 3 * 3600 and not alerted("Wind forecast", 4)):
-        send("Wind forecast", outlook(forecast))
+    if test or (in_window and now <= sunrise + 3 * 3600
+                and not alerted("Wind forecast", 4)):
+        send("Forecast (requested)" if test else "Wind forecast", outlook(forecast))
 
     # Live alert.
-    if test or (average > THRESHOLD_KN and not alerted("Wind alert", QUIET_HOURS)):
+    alert = (in_window and average > THRESHOLD_KN
+             and not alerted("Wind alert", QUIET_HOURS))
+    update = in_window and not sent_this_hour("Wind update")
+    if test or asked or alert or update:
         gust = data["wind_gusts_10m"][-1]
         direction = data["wind_direction_10m"][-1]
-        send("Wind alert",
-             f"Wind averaging {average:.1f} kn over the past hour. "
+        message = (f"Wind averaging {average:.1f} kn over the past hour. "
              f"Gusts {gust} kn, from the {cardinal(direction)}.")
+        if test or asked:
+            send("Wind now", message)
+        if alert:
+            send("Wind alert", message)
+        if update:
+            send("Wind update", message)
 
 
 if __name__ == "__main__":
-    main()
+    every = float(os.environ.get("LOOP_MINUTES", 0))
+    if not every:
+        main()
+    while every:
+        try:
+            main()
+        except (Exception, SystemExit) as error:  # keep going after a hiccup
+            print(f"Check failed: {error}")
+        time.sleep(every * 60)

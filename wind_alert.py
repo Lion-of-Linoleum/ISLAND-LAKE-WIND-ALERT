@@ -113,9 +113,8 @@ def main():
         print("Outside alert hours")
         return
 
-    # Forecast heads-up: once, in the first 3 hours after sunrise.
-    if test or (in_window and now <= sunrise + 3 * 3600
-                and not alerted("Wind forecast", 4)):
+    # Forecast: every hour in the window, and on a test run.
+    if test or (in_window and not sent_this_hour("Wind forecast")):
         send("Forecast (requested)" if test else "Wind forecast", outlook(forecast))
 
     # Live alert.

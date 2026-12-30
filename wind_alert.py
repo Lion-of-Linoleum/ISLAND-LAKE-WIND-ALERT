@@ -56,7 +56,19 @@ def sent_this_hour(title):
     """True if this title already went out since the top of the hour."""
     top = int(time.time() // 3600 * 3600)
     lines = get(f"https://ntfy.sh/{TOPIC}/json?poll=1&since={top}").splitlines()
-    return any(json.loads(line).get("title") == title for line in lines if line)
+    return any(json.loads(line).get("title", "").endswith(title) for line in lines if line)
+
+
+def forecast_title():
+    """Name the forecast for the time of day."""
+    hour = int(local(time.time(), "%H"))
+    if hour < 11:
+        return "Morning forecast"
+    if hour < 14:
+        return "Midday forecast"
+    if hour < 17:
+        return "Afternoon forecast"
+    return "Evening forecast"
 
 
 def send(title, message):
@@ -114,8 +126,8 @@ def main():
         return
 
     # Forecast: every hour in the window, and on a test run.
-    if test or (in_window and not sent_this_hour("Wind forecast")):
-        send("Forecast (requested)" if test else "Wind forecast", outlook(forecast))
+    if test or (in_window and not sent_this_hour("forecast")):
+        send("Forecast (requested)" if test else forecast_title(), outlook(forecast))
 
     # Live alert.
     alert = (in_window and average > THRESHOLD_KN
